@@ -1,0 +1,49 @@
+# Не даёт бесплатному Supabase уйти в паузу (она наступает после 7 дней без запросов)
+# и заодно будит бота на Render.
+name: Keep Supabase alive
+
+on:
+  schedule:
+    - cron: "17 6 */2 * *" # раз в 2 дня, 06:17 UTC
+  workflow_dispatch: # кнопка ручного запуска во вкладке Actions
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase
+        env:
+          # Публичный anon-ключ, он и так лежит в public/script.js
+          SUPABASE_URL: https://qqfcxkgxtcgwjfjphlmh.supabase.co
+          SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFxZmN4a2d4dGNnd2pmanBobG1oIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzODIyODMsImV4cCI6MjA5Nzk1ODI4M30.mqub59FJ47UUEdu85y32PnE_GUTwSlPnPMQIe0BdY14
+        run: |
+          curl -fsS --retry 3 --retry-delay 10 \
+            "$SUPABASE_URL/rest/v1/updates?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY"
+          echo
+          echo "Supabase ответила"
+
+      - name: Wake bot on Render
+        if: vars.BOT_URL != ''
+        continue-on-error: true
+        run: curl -fsS --retry 3 --retry-delay 20 --max-time 120 "${{ vars.BOT_URL }}/keepalive"
+
+      # GitHub отключает расписание в публичном репозитории после 60 дней без коммитов.
+      # Раз в ~50 дней делаем пустой коммит, чтобы пинг не остановился сам собой.
+      - uses: actions/checkout@v4
+      - name: Keep workflow enabled
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          if [ $(( (now - last) / 86400 )) -ge 50 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898333+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "chore: keepalive"
+            git push
+          else
+            echo "Последний коммит свежий, ничего не делаю"
+          fi

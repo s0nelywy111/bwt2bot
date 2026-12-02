@@ -57,6 +57,7 @@
                         <svg class="search-field__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
                         <input id="search-input" type="search" placeholder="Пошук за підписом" autocomplete="off">
                     </label>
+                    <button id="select-btn" class="toolbar-btn" type="button" hidden>Вибрати</button>
                     <label class="sort-field">
                         <span class="visually-hidden">Сортування</span>
                         <select id="sort-select">
@@ -72,6 +73,68 @@
             </div>
         </section>
     </div>
+
+    <!-- Загрузка и коллекции (только в Telegram Mini App, только для своих) -->
+    <button id="add-btn" class="fab" type="button" aria-label="Додати фото або відео" title="Додати фото або відео" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+
+    <div id="select-bar" class="select-bar" hidden>
+        <span id="select-count" class="select-bar__count">Вибери фото чи відео</span>
+        <button id="select-cancel" class="select-bar__btn" type="button">Скасувати</button>
+        <button id="select-merge" class="select-bar__btn select-bar__btn--primary" type="button" disabled>У колекцію</button>
+    </div>
+
+    <div id="upload-sheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="upload-title">
+        <div class="sheet__panel">
+            <div class="sheet__head">
+                <h2 id="upload-title" class="sheet__title">Додати на сторінку</h2>
+                <button class="sheet__close" type="button" data-close-sheet aria-label="Закрити">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                </button>
+            </div>
+            <input id="upload-input" type="file" accept="image/*,video/*" multiple hidden>
+            <div id="upload-previews" class="upload-previews"></div>
+            <button id="upload-pick" class="pick-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 8"/></svg>
+                <span>Вибрати фото і відео</span>
+            </button>
+            <label class="sheet__field">
+                <span>Підпис</span>
+                <textarea id="upload-caption" rows="2" maxlength="1000" placeholder="Необовʼязково"></textarea>
+            </label>
+            <label id="upload-collection-row" class="switch-row" hidden>
+                <input id="upload-as-collection" type="checkbox" checked>
+                <span class="switch-row__text">Обʼєднати в колекцію<small>Інакше кожен файл буде окремо</small></span>
+            </label>
+            <div id="upload-progress" class="progress" hidden>
+                <div class="progress__bar"><div id="upload-progress-fill" class="progress__fill"></div></div>
+                <p id="upload-progress-text" class="progress__text"></p>
+            </div>
+            <p id="upload-error" class="sheet__error" hidden></p>
+            <button id="upload-submit" class="open-gallery-btn sheet__submit" type="button" disabled>Завантажити</button>
+        </div>
+    </div>
+
+    <div id="merge-sheet" class="sheet" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="merge-title">
+        <div class="sheet__panel">
+            <div class="sheet__head">
+                <h2 id="merge-title" class="sheet__title">Нова колекція</h2>
+                <button class="sheet__close" type="button" data-close-sheet aria-label="Закрити">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                </button>
+            </div>
+            <p id="merge-summary" class="sheet__hint"></p>
+            <label class="sheet__field">
+                <span>Назва колекції</span>
+                <input id="merge-caption" type="text" maxlength="1000" placeholder="Наприклад: Літо 2026">
+            </label>
+            <p id="merge-error" class="sheet__error" hidden></p>
+            <button id="merge-submit" class="open-gallery-btn sheet__submit" type="button">Створити колекцію</button>
+        </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <div id="lightbox" class="lightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Перегляд медіа">
         <div class="lightbox__top">
@@ -99,6 +162,7 @@
     </div>
 
     <script src="script.js"></script>
+    <script src="manage.js"></script>
 </body>
 
 </html>

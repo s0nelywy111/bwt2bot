@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const { createGalleryApi, validateInitData } = require('../lib/gallery-api');
+const { createFakeSupabase } = require('./fake-supabase');
 
 const TOKEN = '123:FAKE';
 const BASE = 'https://x.supabase.co/storage/v1/object/public/photos/';
@@ -20,29 +21,6 @@ function makeInitData({ userId = 111, authDate = Math.floor(Date.now() / 1000), 
   return params.toString();
 }
 
-function fakeSupabase(rows) {
-  const signedCalls = [];
-  return {
-    signedCalls,
-    from: () => {
-      const b = {
-        select: () => b,
-        order: () => b,
-        range: (from, to) => Promise.resolve({ data: rows.slice(from, to + 1), error: null }),
-      };
-      return b;
-    },
-    storage: {
-      from: () => ({
-        createSignedUrls: async (paths, ttl) => {
-          signedCalls.push({ paths, ttl });
-          return { data: paths.map(path => ({ path, signedUrl: `https://x.supabase.co/storage/v1/object/sign/photos/${encodeURIComponent(path)}?token=T`, error: null })), error: null };
-        },
-      }),
-    },
-  };
-}
-
 test('validateInitData: правильная подпись принимается, подделка и старая — нет', () => {
   assert.equal(validateInitData(makeInitData(), TOKEN).id, 111);
   assert.equal(validateInitData(makeInitData({ token: '999:OTHER' }), TOKEN), null, 'подпись чужим токеном');
@@ -54,37 +32,108 @@ test('validateInitData: правильная подпись принимаетс
   assert.equal(validateInitData('hash=zz', TOKEN), null);
 });
 
-test('API: без initData — 401, чужой — 403 с его id, свой — записи с подписанными ссылками', async () => {
-  const rows = [
-    { id: 2, command_text: JSON.stringify({ collectionId: 'c', caption: 'Альбом', items: [{ url: `${BASE}a%201.jpg`, type: 'photo' }, { url: `${BASE}b.mp4`, type: 'video' }] }), image_url: `${BASE}a%201.jpg` },
-    { id: 1, command_text: 'Фото', image_url: `${BASE}p.jpg` },
-    { id: 0, command_text: 'Чужое', image_url: 'https://elsewhere.example/x.jpg' },
-  ];
-  const supabase = fakeSupabase(rows);
-  const api = createGalleryApi({ supabase, botToken: TOKEN, allowedUserIds: '111, 333' });
+const sampleRows = () => [
+  { id: 3, created_at: '2026-12-01T10:00:00Z', command_text: JSON.stringify({ collectionId: 'c', caption: 'Альбом', items: [{ url: `${BASE}a%201.jpg`, type: 'photo' }, { url: `${BASE}b.mp4`, type: 'video' }] }), image_url: `${BASE}a%201.jpg` },
+  { id: 2, created_at: '2026-11-20T10:00:00Z', command_text: 'Фото', image_url: `${BASE}p.jpg` },
+  { id: 1, created_at: '2026-11-10T10:00:00Z', command_text: 'Відео без підпису', image_url: `${BASE}v.mov` },
+  { id: 0, created_at: '2026-11-01T10:00:00Z', command_text: 'Чуже', image_url: 'https://elsewhere.example/x.jpg' },
+];
 
-  assert.equal((await api(undefined)).status, 401);
-  const denied = await api(makeInitData({ userId: 222 }));
-  assert.equal(denied.status, 403);
-  assert.equal(denied.body.userId, 222);
+function setup(allowedUserIds = '111, 333') {
+  const supabase = createFakeSupabase({ rows: sampleRows(), files: ['a 1.jpg', 'b.mp4', 'p.jpg', 'v.mov'] });
+  const api = createGalleryApi({ supabase, botToken: TOKEN, allowedUserIds });
+  return { supabase, api, me: makeInitData() };
+}
 
-  const ok = await api(makeInitData());
+test('все методы API: без initData — 401, чужой — 403 с его id, пустой список — закрыто', async () => {
+  const { api } = setup();
+  for (const method of ['list', 'createUploads', 'createRecords', 'mergeIntoCollection']) {
+    assert.equal((await api[method](undefined, {})).status, 401, method);
+    const denied = await api[method](makeInitData({ userId: 222 }), {});
+    assert.equal(denied.status, 403, method);
+    assert.equal(denied.body.userId, 222);
+  }
+  assert.equal((await setup('').api.list(makeInitData())).status, 403);
+});
+
+test('list: записи с подписанными ссылками, чужие ссылки не трогаем', async () => {
+  const { api, me } = setup();
+  const ok = await api.list(me);
   assert.equal(ok.status, 200);
-  assert.equal(supabase.signedCalls[0].ttl, 3600);
-  assert.deepEqual(supabase.signedCalls[0].paths.sort(), ['a 1.jpg', 'b.mp4', 'p.jpg']);
-
-  const [collection, photo, other] = ok.body.rows;
-  assert.match(photo.image_url, /\/object\/sign\/photos\/p\.jpg\?token=T$/);
+  const [collection, photo, , other] = ok.body.rows;
+  assert.match(photo.image_url, /\/object\/sign\/photos\/p\.jpg\?token=read$/);
   assert.equal(photo.command_text, 'Фото');
-  assert.equal(other.image_url, 'https://elsewhere.example/x.jpg', 'чужие ссылки не трогаем');
-  const items = JSON.parse(collection.command_text).items;
-  assert.equal(JSON.parse(collection.command_text).caption, 'Альбом');
-  assert.ok(items.every(item => item.url.includes('/object/sign/')));
-  assert.match(items[1].url, /b\.mp4\?token/, 'сайт узнаёт видео по расширению перед ?');
+  assert.equal(other.image_url, 'https://elsewhere.example/x.jpg');
+  const parsed = JSON.parse(collection.command_text);
+  assert.equal(parsed.caption, 'Альбом');
+  assert.ok(parsed.items.every(item => item.url.includes('/object/sign/')));
+  assert.match(parsed.items[1].url, /b\.mp4\?token/, 'сайт узнаёт видео по расширению перед ?');
 });
 
-test('API: пустой ALLOWED_USER_IDS — галерея закрыта для всех', async () => {
-  const api = createGalleryApi({ supabase: fakeSupabase([]), botToken: TOKEN, allowedUserIds: '' });
-  assert.equal((await api(makeInitData())).status, 403);
+test('createUploads: проверка формата, размера и количества; выдаёт ссылки', async () => {
+  const { api, me } = setup();
+  assert.match((await api.createUploads(me, { files: [] })).body.error, /Не вибрано/);
+  assert.match((await api.createUploads(me, { files: [{ type: 'image/heic', size: 10 }] })).body.error, /не підтримується \(image\/heic\)/);
+  assert.match((await api.createUploads(me, { files: [{ type: 'video/mp4', size: 60 * 1024 * 1024 }] })).body.error, /завеликий/);
+  assert.equal((await api.createUploads(me, { files: Array(31).fill({ type: 'image/jpeg', size: 1 }) })).status, 400);
+
+  const ok = await api.createUploads(me, { files: [{ type: 'image/jpeg', size: 100 }, { type: 'video/quicktime', size: 100 }] });
+  assert.equal(ok.status, 200);
+  const [a, b] = ok.body.uploads;
+  assert.match(a.path, /^\d+_app_[a-z0-9]{12}\.jpg$/);
+  assert.match(b.path, /\.mov$/);
+  assert.match(a.signedUrl, /\/object\/upload\/sign\/photos\/.+\?token=/);
 });
 
+test('createRecords: отдельные записи или одна коллекция; незагруженный файл и чужой путь — отказ', async () => {
+  const { api, me, supabase } = setup();
+  const { body } = await api.createUploads(me, { files: [{ type: 'image/png', size: 1 }, { type: 'video/mp4', size: 1 }] });
+  const paths = body.uploads.map(u => u.path);
+
+  assert.match((await api.createRecords(me, { paths })).body.error, /не завантажилися/, 'файлы ещё не залиты');
+  assert.equal((await api.createRecords(me, { paths: ['../secret.jpg'] })).status, 400);
+  assert.equal((await api.createRecords(me, { paths: ['p.jpg'] })).status, 400, 'только пути, выданные приложением');
+
+  paths.forEach(path => supabase.storage.files.set(path, { contentType: 'x' }));
+  const before = supabase.db.updates.length;
+
+  const single = await api.createRecords(me, { paths, caption: '  Море  ' });
+  assert.equal(single.status, 200);
+  assert.equal(single.body.ids.length, 2);
+  const added = supabase.db.updates.slice(before);
+  assert.deepEqual(added.map(r => r.command_text), ['Море', 'Море']);
+  assert.ok(added[0].image_url.startsWith(BASE) && added[0].image_url.endsWith('.png'), 'формат как у бота: публичный URL');
+
+  const noCaption = await api.createRecords(me, { paths: [paths[1]] });
+  assert.equal(supabase.db.updates.find(r => r.id === noCaption.body.ids[0]).command_text, 'Відео без підпису');
+
+  const col = await api.createRecords(me, { paths, caption: 'Поїздка', asCollection: true });
+  const row = supabase.db.updates.find(r => r.id === col.body.ids[0]);
+  const parsed = JSON.parse(row.command_text);
+  assert.equal(parsed.caption, 'Поїздка');
+  assert.deepEqual(parsed.items.map(i => i.type), ['photo', 'video']);
+  assert.equal(row.image_url, parsed.items[0].url);
+  assert.ok(!('media_type' in row));
+});
+
+test('mergeIntoCollection: объединяет фото, видео и коллекцию по порядку, старые записи удаляются, файлы остаются', async () => {
+  const { api, me, supabase } = setup();
+  assert.equal((await api.mergeIntoCollection(me, { ids: [2] })).status, 400);
+  assert.equal((await api.mergeIntoCollection(me, { ids: [2, 99] })).status, 409);
+
+  const res = await api.mergeIntoCollection(me, { ids: ['2', '3', '1'], caption: '' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(supabase.db.updates.map(r => r.id).sort(), [0, res.body.id].sort());
+
+  const row = supabase.db.updates.find(r => r.id === res.body.id);
+  const parsed = JSON.parse(row.command_text);
+  assert.deepEqual(parsed.items.map(i => decodeURIComponent(i.url.slice(BASE.length))), ['p.jpg', 'a 1.jpg', 'b.mp4', 'v.mov']);
+  assert.deepEqual(parsed.items.map(i => i.type), ['photo', 'photo', 'video', 'video']);
+  assert.equal(parsed.caption, 'Фото', 'подпись берётся из первого элемента с настоящей подписью');
+  assert.equal(row.created_at, '2026-12-01T10:00:00Z', 'дата — самая свежая из объединённых');
+  assert.equal(supabase.storage.removed.length, 0, 'файлы не удаляются');
+
+  const named = setup();
+  const r2 = await named.api.mergeIntoCollection(named.me, { ids: [1, 2], caption: 'Літо' });
+  assert.equal(JSON.parse(named.supabase.db.updates.find(r => r.id === r2.body.id).command_text).caption, 'Літо');
+});

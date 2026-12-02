@@ -861,6 +861,7 @@ async function loadGalleryMedia() {
   updateCounts();
   renderFeatured();
   renderGallery();
+  document.dispatchEvent(new CustomEvent('gallery:loaded'));
 }
 
 loadGalleryMedia();

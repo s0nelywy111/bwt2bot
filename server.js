@@ -47,7 +47,37 @@ const galleryApi = createGalleryApi({
   allowedUserIds: process.env.ALLOWED_USER_IDS,
 });
 
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const API_ROUTES = {
+  'GET /api/gallery': galleryApi.list,
+  'POST /api/uploads': galleryApi.createUploads,
+  'POST /api/records': galleryApi.createRecords,
+  'POST /api/collections': galleryApi.mergeIntoCollection,
+};
+
+// Читает JSON-тело запроса (небольшое: сами файлы идут напрямую в Storage)
+function readJson(req, limit = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => {
+      raw += chunk;
+      if (raw.length > limit) {
+        reject(Object.assign(new Error('Body too large'), { status: 413 }));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(Object.assign(new Error('Bad JSON'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+const PUBLIC_DIR =path.join(__dirname, 'public');
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -97,13 +127,16 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (req.method === 'GET' && url === '/api/gallery') {
+  const apiRoute = API_ROUTES[`${req.method} ${url}`];
+  if (apiRoute) {
     try {
-      const { status, body } = await galleryApi(req.headers['x-telegram-init-data']);
+      const body = req.method === 'POST' ? await readJson(req) : undefined;
+      const { status, body: payload } = await apiRoute(req.headers['x-telegram-init-data'], body);
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(JSON.stringify(body));
+      return res.end(JSON.stringify(payload));
     } catch (error) {
       console.error('Gallery API error:', error);
+      if (error.status === 400 || error.status === 413) return send(res, error.status, error.message);
       return send(res, 500, 'Gallery error');
     }
   }

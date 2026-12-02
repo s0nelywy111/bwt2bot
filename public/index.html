@@ -1,81 +1,99 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="uk">
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#fff4f7">
     <title>Наша сторінка</title>
+    <script>
+        // Тема ставится до отрисовки, чтобы не было вспышки светлой темы.
+        (function () {
+            var saved = null;
+            try { saved = localStorage.getItem('theme'); } catch (e) {}
+            var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+            document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        })();
+    </script>
     <link rel="stylesheet" href="style.css">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 
 <body>
+    <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Змінити тему" title="Змінити тему">
+        <svg class="theme-toggle__moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+        <svg class="theme-toggle__sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+
     <div class="page-shell">
         <section class="hero">
             <h2>Наша особиста сторінка</h2>
             <h1>Кохаю тебе до безтями, сонечко♥♥♥</h1>
+            <p id="hero-stats" class="hero__stats" hidden></p>
             <button id="open-gallery-btn" class="open-gallery-btn" type="button">Відкрити галерею</button>
         </section>
 
-        <section id="featured-preview" class="featured-preview" aria-label="Превью фотографий">
-            <div class="featured-preview__header">
-            </div>
+        <section id="featured-preview" class="featured-preview" aria-label="Превʼю фотографій">
             <div id="featured-track" class="media-track media-track--preview">
-                <p class="empty-state">Завантажую фото...</p>
+                <div class="media-card media-card--skeleton"><div class="media-card__frame"></div></div>
+                <div class="media-card media-card--skeleton"><div class="media-card__frame"></div></div>
+                <div class="media-card media-card--skeleton"><div class="media-card__frame"></div></div>
             </div>
         </section>
 
         <section id="gallery-panel" class="gallery-shell" aria-hidden="true">
-            <div class="gallery-shell__topbar">
-                <div>
-                    <div class="eyebrow">Галерея</div>
-                    <h3 class="gallery-title">Фото, відео та колекції</h3>
+            <div class="gallery-toolbar">
+                <div class="gallery-tabs" role="tablist" aria-label="Розділи галереї">
+                    <button class="gallery-tab is-active" type="button" role="tab" data-gallery-tab="all">Усе <span class="gallery-tab__count" data-count="all"></span></button>
+                    <button class="gallery-tab" type="button" role="tab" data-gallery-tab="photo">Фото <span class="gallery-tab__count" data-count="photo"></span></button>
+                    <button class="gallery-tab" type="button" role="tab" data-gallery-tab="video">Відео <span class="gallery-tab__count" data-count="video"></span></button>
+                    <button class="gallery-tab" type="button" role="tab" data-gallery-tab="collection">Колекції <span class="gallery-tab__count" data-count="collection"></span></button>
                 </div>
-                <div class="gallery-tabs" role="tablist" aria-label="Выбор раздела галереи">
-                    <button class="gallery-tab is-active" type="button" data-gallery-tab="photos">Фото</button>
-                    <button class="gallery-tab" type="button" data-gallery-tab="videos">Відео</button>
-                    <button class="gallery-tab" type="button" data-gallery-tab="collections">Колекції</button>
-
+                <div class="gallery-filters">
+                    <label class="search-field">
+                        <span class="visually-hidden">Пошук за підписом</span>
+                        <svg class="search-field__icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                        <input id="search-input" type="search" placeholder="Пошук за підписом" autocomplete="off">
+                    </label>
+                    <label class="sort-field">
+                        <span class="visually-hidden">Сортування</span>
+                        <select id="sort-select">
+                            <option value="desc">Спочатку нові</option>
+                            <option value="asc">Спочатку старі</option>
+                        </select>
+                    </label>
                 </div>
             </div>
 
-            <div class="gallery-sections">
-                <section class="gallery-section is-active" data-gallery-section="photos">
-                    <div class="section-head">
-                        <h4>Фото</h4>
-                    </div>
-                    <div id="photo-track" class="media-track">
-                        <p id="loading-text">Завантажую фото...</p>
-                    </div>
-                </section>
-
-                <section class="gallery-section" data-gallery-section="videos">
-                    <div class="section-head">
-                        <h4>Відео</h4>
-                    </div>
-                    <div id="video-track" class="media-track">
-                        <p class="empty-state">Тут поки немає відео.</p>
-                    </div>
-                </section>
-
-                <section class="gallery-section" data-gallery-section="collections">
-                    <div class="section-head">
-                        <h4>Колекції</h4>
-                    </div>
-                    <div id="collection-track" class="media-track">
-                        <p class="empty-state">Колекцій поки немає.</p>
-                    </div>
-                </section>
+            <div id="gallery-grid" class="gallery-grid" aria-live="polite">
+                <p class="empty-state">Завантажую фото...</p>
             </div>
         </section>
     </div>
 
-    <div id="photo-modal" class="photo-modal" aria-hidden="true">
-        <button id="photo-modal-close" class="photo-modal__close" type="button" aria-label="Закрыть просмотр">×</button>
-        <img id="photo-modal-image" class="photo-modal__image" alt="">
-        <video id="photo-modal-video" class="photo-modal__video" controls playsinline hidden></video>
-        <p id="photo-modal-caption" class="photo-modal__caption"></p>
+    <div id="lightbox" class="lightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label="Перегляд медіа">
+        <div class="lightbox__top">
+            <span id="lightbox-counter" class="lightbox__counter"></span>
+            <div class="lightbox__actions">
+                <button id="lightbox-download" class="lightbox__btn" type="button" aria-label="Завантажити" title="Завантажити">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                </button>
+                <button id="lightbox-close" class="lightbox__btn" type="button" aria-label="Закрити" title="Закрити">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                </button>
+            </div>
+        </div>
+        <button id="lightbox-prev" class="lightbox__nav lightbox__nav--prev" type="button" aria-label="Попереднє">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+        </button>
+        <div id="lightbox-stage" class="lightbox__stage"></div>
+        <button id="lightbox-next" class="lightbox__nav lightbox__nav--next" type="button" aria-label="Наступне">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+        <div class="lightbox__info">
+            <p id="lightbox-caption" class="lightbox__caption"></p>
+            <p id="lightbox-date" class="lightbox__date"></p>
+        </div>
     </div>
 
     <script src="script.js"></script>

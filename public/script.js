@@ -1,7 +1,12 @@
-const SUPABASE_URL = "https://qqfcxkgxtcgwjfjphlmh.supabase.co";
-const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFxZmN4a2d4dGNnd2pmanBobG1oIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIzODIyODMsImV4cCI6MjA5Nzk1ODI4M30.mqub59FJ47UUEdu85y32PnE_GUTwSlPnPMQIe0BdY14";
+// Галерея работает как Telegram Mini App: данные отдаёт наш сервер (/api/gallery),
+// только своим, после проверки подписи Telegram. Ключей базы в коде сайта больше нет.
+const tg = window.Telegram && window.Telegram.WebApp;
+const tgInitData = (tg && tg.initData) || '';
 
-const dbClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+if (tg && tgInitData) {
+  tg.ready();
+  tg.expand();
+}
 
 const $ = id => document.getElementById(id);
 
@@ -675,6 +680,12 @@ async function downloadCurrentSlide() {
   const slide = (state.lightboxSlides || [])[state.slideIndex];
   if (!slide) return;
 
+  // Внутри Telegram обычная загрузка через <a download> не работает — просим Telegram
+  if (tg && tgInitData && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0')) {
+    tg.downloadFile({ url: slide.src, file_name: fileNameFromUrl(slide.src) });
+    return;
+  }
+
   try {
     const response = await fetch(slide.src);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -687,7 +698,8 @@ async function downloadCurrentSlide() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
   } catch (error) {
-    window.open(slide.src, '_blank', 'noopener');
+    if (tg && tgInitData) tg.openLink(slide.src);
+    else window.open(slide.src, '_blank', 'noopener');
   }
 }
 
@@ -800,20 +812,50 @@ applyTheme(document.documentElement.dataset.theme || 'light');
 
 /* ---------- Загрузка ---------- */
 
-async function loadGalleryMedia() {
-  const { data, error } = await dbClient
-    .from('updates')
-    .select('*')
-    .order('id', { ascending: false });
+const RELOAD_EVERY_MS = 45 * 60 * 1000; // ссылки на файлы живут 1 час
+let lastLoadedAt = 0;
 
-  if (error) {
-    console.error('Помилка при спробі відкрити галерею:', error);
-    renderEmpty(galleryGrid, 'Помилка. Не вдалось відкрити галерею', true);
-    renderEmpty(featuredTrack, 'Помилка. Не вдалось завантажити фото', true);
+function showGalleryMessage(text) {
+  openGalleryButton.style.display = 'none';
+  renderEmpty(galleryGrid, text, true);
+  renderEmpty(featuredTrack, text, true);
+}
+
+async function loadGalleryMedia() {
+  if (!tgInitData) {
+    showGalleryMessage('🔒 Галерея відкривається лише через бота в Telegram: кнопка «Галерея» в чаті з ботом.');
     return;
   }
 
-  state.entries = buildEntries(data.map(normalizeMediaItem).filter(Boolean));
+  let response;
+  try {
+    response = await fetch('/api/gallery', { headers: { 'X-Telegram-Init-Data': tgInitData } });
+  } catch (error) {
+    console.error('Помилка мережі:', error);
+    showGalleryMessage('Немає звʼязку з сервером. Спробуй ще раз.');
+    return;
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    const body = await response.json().catch(() => ({}));
+    showGalleryMessage(
+      body.userId
+        ? `🔒 Немає доступу. Твій Telegram id: ${body.userId} — передай його власнику.`
+        : '🔒 Немає доступу. Відкрий галерею заново через бота.'
+    );
+    return;
+  }
+
+  if (!response.ok) {
+    console.error('Помилка при спробі відкрити галерею:', response.status);
+    showGalleryMessage('Помилка. Не вдалось відкрити галерею');
+    return;
+  }
+
+  const { rows } = await response.json();
+  lastLoadedAt = Date.now();
+
+  state.entries = buildEntries((rows || []).map(normalizeMediaItem).filter(Boolean));
   state.featured = pickRandom(photoEntries(), FEATURED_COUNT);
 
   updateCounts();
@@ -824,9 +866,18 @@ async function loadGalleryMedia() {
 loadGalleryMedia();
 startFeaturedRotation();
 
-dbClient
-  .channel('public:updates')
-  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'updates' }, () => {
+// Новые записи и свежие ссылки: перезагружаем, когда галерею снова открыли
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && Date.now() - lastLoadedAt > 60 * 1000) {
     loadGalleryMedia();
-  })
-  .subscribe();
+  }
+});
+setInterval(loadGalleryMedia, RELOAD_EVERY_MS);
+
+if (tg && tgInitData) {
+  tg.onEvent('themeChanged', () => {
+    let saved = null;
+    try { saved = localStorage.getItem('theme'); } catch (error) { /* приватный режим */ }
+    if (!saved) applyTheme(tg.colorScheme === 'dark' ? 'dark' : 'light');
+  });
+}

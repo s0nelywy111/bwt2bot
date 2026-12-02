@@ -3,8 +3,11 @@
 // Render, который засыпает без входящих запросов: запрос от Telegram его будит.
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { createClient } = require('@supabase/supabase-js');
 const { createTelegramBotCore, setBotCommands } = require('./lib/telegram-bot-core');
+const { createGalleryApi } = require('./lib/gallery-api');
 
 try {
   require('fs')
@@ -34,8 +37,37 @@ const WEBHOOK_SECRET =
   crypto.createHash('sha256').update(process.env.BOT_TOKEN).digest('hex').slice(0, 32);
 const WEBHOOK_PATH = `/telegram/${WEBHOOK_SECRET}`;
 
-const bot = createTelegramBotCore(process.env);
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_KEY);
+// Галерея — Telegram Mini App, которую отдаёт этот же сервер (нужен https-адрес)
+const WEBAPP_URL = PUBLIC_URL.startsWith('https://') ? `${PUBLIC_URL}/` : '';
+const bot = createTelegramBotCore({ ...process.env, WEBAPP_URL });
+const galleryApi = createGalleryApi({
+  supabase,
+  botToken: process.env.BOT_TOKEN,
+  allowedUserIds: process.env.ALLOWED_USER_IDS,
+});
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+// Отдаёт файлы сайта из public/ (только плоские имена, без выхода из папки)
+function serveStatic(res, url) {
+  const name = url === '/' ? 'index.html' : url.slice(1);
+  if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) return false;
+  const filePath = path.join(PUBLIC_DIR, name);
+  const type = CONTENT_TYPES[path.extname(name)];
+  if (!type || !fs.existsSync(filePath)) return false;
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
+  fs.createReadStream(filePath).pipe(res);
+  return true;
+}
 
 // Лёгкий запрос в базу: считается активностью и не даёт Supabase уйти в паузу
 async function pingSupabase() {
@@ -51,7 +83,7 @@ function send(res, status, body) {
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
 
-  if (req.method === 'GET' && (url === '/' || url === '/health')) {
+  if (req.method === 'GET' && url === '/health') {
     return send(res, 200, 'OK');
   }
 
@@ -64,6 +96,19 @@ const server = http.createServer(async (req, res) => {
       return send(res, 500, 'Supabase error');
     }
   }
+
+  if (req.method === 'GET' && url === '/api/gallery') {
+    try {
+      const { status, body } = await galleryApi(req.headers['x-telegram-init-data']);
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(body));
+    } catch (error) {
+      console.error('Gallery API error:', error);
+      return send(res, 500, 'Gallery error');
+    }
+  }
+
+  if (req.method === 'GET' && serveStatic(res, url)) return;
 
   if (req.method === 'POST' && url === WEBHOOK_PATH) {
     if (req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) {
@@ -91,7 +136,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, async () => {
   console.log(`Сервер слушает порт ${PORT}`);
 
-  setBotCommands(bot).catch(error => console.error('Не удалось задать меню команд:', error.message));
+  setBotCommands(bot, WEBAPP_URL).catch(error => console.error('Не удалось задать меню команд:', error.message));
 
   if (!PUBLIC_URL) {
     // Локальный запуск без публичного адреса: работаем через long polling

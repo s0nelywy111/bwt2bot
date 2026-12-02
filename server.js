@@ -4,7 +4,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
-const { createTelegramBotCore } = require('./lib/telegram-bot-core');
+const { createTelegramBotCore, setBotCommands } = require('./lib/telegram-bot-core');
 
 try {
   require('fs')
@@ -90,6 +90,8 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, async () => {
   console.log(`Сервер слушает порт ${PORT}`);
+
+  setBotCommands(bot).catch(error => console.error('Не удалось задать меню команд:', error.message));
 
   if (!PUBLIC_URL) {
     // Локальный запуск без публичного адреса: работаем через long polling

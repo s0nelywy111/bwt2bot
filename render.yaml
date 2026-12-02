@@ -16,3 +16,9 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_KEY
         sync: false
+      # Необязательно: id пользователей Telegram через запятую (кто может загружать и удалять)
+      - key: ALLOWED_USER_IDS
+        sync: false
+      # Необязательно: адрес сайта-галереи для кнопки «Відкрити сайт»
+      - key: SITE_URL
+        sync: false
